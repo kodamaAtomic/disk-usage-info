@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DiskUsageInfo.App/DiskUsageInfo.App.csproj" />
+    <Project Path="src/DiskUsageInfo.Core/DiskUsageInfo.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DiskUsageInfo.Core.Tests/DiskUsageInfo.Core.Tests.csproj" />
+  </Folder>
+</Solution>

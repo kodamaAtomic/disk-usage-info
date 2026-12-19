@@ -1,0 +1,294 @@
+<Window x:Class="DiskUsageInfo.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DiskUsageInfo.App"
+        xmlns:ctrl="clr-namespace:DiskUsageInfo.App.Controls"
+        xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+        Title="DiskUsageInfo" Height="860" Width="1440">
+  <Window.Resources>
+    <!-- Fluent の GridView 行高（既定はかなり高い）を詰める。テーマが DynamicResource で参照するキー -->
+    <sys:Double x:Key="GridViewItemContainerMinHeight">26</sys:Double>
+
+    <!-- 数値列のヘッダー（Fluent のヘッダーは内容が Stretch なので TextAlignment だけで右寄せになる） -->
+    <DataTemplate x:Key="RightHeader">
+      <TextBlock Text="{Binding}" TextAlignment="Right" />
+    </DataTemplate>
+
+    <!-- 割合バー: PART_Track / PART_Indicator だけの平坦なテンプレート（列幅に追従する） -->
+    <Style x:Key="PercentBar" TargetType="ProgressBar">
+      <Setter Property="Height" Value="8" />
+      <Setter Property="Maximum" Value="100" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid>
+              <Border x:Name="PART_Track" Background="#28808080" CornerRadius="4" />
+              <Border x:Name="PART_Indicator" Background="SteelBlue" CornerRadius="4" HorizontalAlignment="Left" />
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ツリーのシェブロン（子が無い行は場所だけ確保して非表示） -->
+    <Style x:Key="Chevron" TargetType="ToggleButton">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border Background="Transparent">
+              <TextBlock x:Name="Glyph" Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Glyph" Property="Text" Value="&#xE70D;" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <EventSetter Event="MouseDoubleClick" Handler="Chevron_MouseDoubleClick" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding HasChildren}" Value="False">
+          <Setter Property="Visibility" Value="Hidden" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- フォルダ / ファイルのアイコン色 -->
+    <Style x:Key="NodeGlyph" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Foreground" Value="Gray" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="2,0,6,0" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Node.IsDirectory}" Value="True">
+          <Setter Property="Foreground" Value="#E8A33D" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- 整理候補グループ行のヘッダー（シェブロン + 内容）。GroupStyle の Expander は数十万件で固まるので、グループ行も通常の行として並べる -->
+    <Style x:Key="GroupHeader" TargetType="ToggleButton">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Bg" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+              <DockPanel>
+                <TextBlock x:Name="Glyph" DockPanel.Dock="Left" Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ContentPresenter VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Glyph" Property="Text" Value="&#xE70D;" />
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bg" Property="Background" Value="#18808080" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- グループ行: GridView のセルではなく全幅のヘッダーにする。項目行には GroupRowStyleSelector がテーマの GridView 行スタイルを返す -->
+    <Style x:Key="GroupRow" TargetType="ListViewItem">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListViewItem">
+            <ToggleButton Style="{StaticResource GroupHeader}" IsChecked="{Binding IsExpanded, Mode=TwoWay}" Margin="0,4,0,0">
+              <StackPanel Orientation="Horizontal">
+                <CheckBox IsChecked="{Binding IsChecked}" IsThreeState="False" VerticalAlignment="Center" MinHeight="0" />
+                <TextBlock Text="{Binding Header}" Margin="4,0" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <local:GroupRowStyleSelector x:Key="CleanupRowStyle" GroupRow="{StaticResource GroupRow}" />
+
+    <Style x:Key="Badge" TargetType="Border">
+      <Setter Property="Background" Value="#FFE0B2" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Window.Resources>
+
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6">
+      <ComboBox Width="80" ItemsSource="{Binding Drives}" SelectedItem="{Binding SelectedPath}" />
+      <TextBox Width="360" Margin="6,0" Text="{Binding SelectedPath}" VerticalContentAlignment="Center" />
+      <Button Content="フォルダ選択…" Click="BrowseFolder_Click" Padding="8,2" />
+      <Button Content="スキャン" Command="{Binding ScanCommand}" Margin="12,0,0,0" Padding="12,2" />
+      <Button Content="中止" Command="{Binding CancelCommand}" Margin="6,0" Padding="12,2" />
+      <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" Margin="12,0" />
+    </StackPanel>
+
+    <StatusBar DockPanel.Dock="Bottom">
+      <TextBlock Text="未使用しきい値:" VerticalAlignment="Center" />
+      <TextBox Width="96" Text="{Binding StaleDays}" KeyDown="StaleDays_KeyDown" TextAlignment="Right" />
+      <TextBlock Text="日" VerticalAlignment="Center" Margin="0,0,12,0" />
+      <TextBlock Text="{Binding AccessDeniedCount, StringFormat='アクセス拒否: {0} フォルダ'}" VerticalAlignment="Center" />
+    </StatusBar>
+
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="5*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="4*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="4*" />
+      </Grid.ColumnDefinitions>
+
+      <ListView x:Name="Tree" Grid.Column="0" ItemsSource="{Binding Rows}"
+                SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                HorizontalContentAlignment="Stretch"
+                VirtualizingStackPanel.VirtualizationMode="Recycling"
+                SelectionChanged="Tree_SelectionChanged"
+                PreviewKeyDown="Tree_PreviewKeyDown"
+                MouseDoubleClick="Tree_MouseDoubleClick">
+        <ListView.View>
+          <GridView>
+            <GridViewColumn Header="名前" Width="260">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <DockPanel Margin="{Binding Indent}">
+                    <ToggleButton DockPanel.Dock="Left" Style="{StaticResource Chevron}" IsChecked="{Binding IsExpanded}" />
+                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource NodeGlyph}" Text="{Binding Glyph}" />
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding FullPath}" />
+                  </DockPanel>
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn Header="サイズ" Width="84" HeaderTemplate="{StaticResource RightHeader}">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding SizeText}" TextAlignment="Right" />
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn Header="割合" Width="130">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition />
+                      <ColumnDefinition Width="46" />
+                    </Grid.ColumnDefinitions>
+                    <ProgressBar Style="{StaticResource PercentBar}" Value="{Binding Percent, Mode=OneWay}" />
+                    <TextBlock Grid.Column="1" Text="{Binding PercentText}" TextAlignment="Right" Foreground="Gray" />
+                  </Grid>
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn Header="件数" Width="70" HeaderTemplate="{StaticResource RightHeader}">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding CountText}" TextAlignment="Right" />
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn Header="更新日" Width="88" DisplayMemberBinding="{Binding LastWriteText}" />
+            <GridViewColumn Header="分類" Width="56">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Badge}" Visibility="{Binding Badge, Converter={x:Static local:StringToVisibility.Instance}}">
+                    <TextBlock Text="{Binding Badge}" FontSize="10" Foreground="#5D4037" />
+                  </Border>
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+          </GridView>
+        </ListView.View>
+      </ListView>
+
+      <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="#30808080" />
+
+      <DockPanel Grid.Column="2">
+        <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Breadcrumbs}" Margin="4">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal">
+                <Button Content="{Binding Name}" Tag="{Binding}" Click="Breadcrumb_Click" Padding="6,1" Margin="0,0,2,0" />
+                <TextBlock Text="›" VerticalAlignment="Center" Margin="0,0,4,0" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <CheckBox DockPanel.Dock="Top" Content="整理候補をハイライト" IsChecked="{Binding HighlightCleanup}" Margin="4,0,4,4" />
+        <ctrl:SunburstControl x:Name="Sunburst"
+                              Root="{Binding DisplayRoot, Mode=TwoWay}"
+                              SelectedNode="{Binding SelectedNode, Mode=TwoWay}"
+                              HighlightCleanup="{Binding HighlightCleanup}" />
+      </DockPanel>
+
+      <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Background="#30808080" />
+
+      <DockPanel Grid.Column="4">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="4" x:Name="CleanupButtons">
+          <Button Content="重複を探す" Command="{Binding FindDuplicatesCommand}" Padding="8,2" Margin="0,0,6,0" />
+          <Button Content="エクスプローラーで開く" Click="Reveal_Click" Padding="8,2" Margin="0,0,6,0" />
+          <Button Content="ごみ箱へ移動" Click="Delete_Click" IsEnabled="{Binding CanModify}" Padding="8,2" />
+        </StackPanel>
+        <ListView ItemsSource="{Binding CleanupRows}"
+                  ItemContainerStyle="{x:Null}"
+                  ItemContainerStyleSelector="{StaticResource CleanupRowStyle}"
+                  SelectionChanged="CleanupList_SelectionChanged"
+                  HorizontalContentAlignment="Stretch">
+          <ListView.View>
+            <GridView>
+              <GridViewColumn Width="32">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanCheck}" HorizontalAlignment="Center" MinHeight="0" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="名前" Width="200">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="場所" Width="240">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Folder}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Folder}" Foreground="Gray" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+              <GridViewColumn Header="更新日" Width="88" DisplayMemberBinding="{Binding LastWriteText}" />
+              <GridViewColumn Header="サイズ" Width="84" HeaderTemplate="{StaticResource RightHeader}">
+                <GridViewColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding SizeText}" TextAlignment="Right" />
+                  </DataTemplate>
+                </GridViewColumn.CellTemplate>
+              </GridViewColumn>
+            </GridView>
+          </ListView.View>
+        </ListView>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>
